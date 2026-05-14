@@ -16,7 +16,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn to_list_line(&self) -> Line<'static> {
-        let (label, color) = entry_type_presentation(&self.entry_type);
+        let (label, color) = entry_presentation(self);
 
         Line::from(vec![
             Span::styled(format!(" {:<5} ", label), theme::chip_style(color)),
@@ -27,20 +27,40 @@ impl Entry {
                     .fg(theme::TEXT)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                format!("{:<20}", format!("{:?}", self.entry_type)),
-                theme::dim_style(),
-            ),
+            Span::styled(format!("{:<20}", self.kind_label()), theme::dim_style()),
             Span::styled(self.path.clone(), Style::default().fg(theme::MUTED)),
         ])
     }
+
+    pub fn requires_args(&self) -> bool {
+        self.entry_type == EntryType::Executable && self.has_args.unwrap_or(false)
+    }
+
+    fn kind_label(&self) -> &'static str {
+        match self.entry_type {
+            EntryType::Executable if self.requires_args() => "Executable + args",
+            EntryType::Executable => "Executable",
+            EntryType::Folder => "Folder",
+        }
+    }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq)]
 pub enum EntryType {
     Folder,
+    #[serde(alias = "ExecutableWithArgs")]
     Executable,
-    ExecutableWithArgs,
+}
+
+impl EntryType {
+    pub const ALL: [EntryType; 2] = [EntryType::Executable, EntryType::Folder];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            EntryType::Executable => "Executable",
+            EntryType::Folder => "Folder",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -51,7 +71,7 @@ pub struct CommandHistoryItem {
 
 impl CommandHistoryItem {
     pub fn to_list_line(&self) -> Line<'static> {
-        let (label, color) = entry_type_presentation(&self.entry.entry_type);
+        let (label, color) = entry_presentation(&self.entry);
         let args = if self.args.is_empty() {
             String::from("<no arguments>")
         } else {
@@ -72,7 +92,7 @@ impl CommandHistoryItem {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{:<20}", format!("{:?}", self.entry.entry_type)),
+                format!("{:<20}", self.entry.kind_label()),
                 theme::dim_style(),
             ),
             Span::styled(args, Style::default().fg(theme::ACCENT_ALT)),
@@ -80,10 +100,10 @@ impl CommandHistoryItem {
     }
 }
 
-fn entry_type_presentation(entry_type: &EntryType) -> (&'static str, Color) {
-    match entry_type {
+fn entry_presentation(entry: &Entry) -> (&'static str, Color) {
+    match entry.entry_type {
+        EntryType::Executable if entry.requires_args() => ("ARGS", theme::EXECUTABLE_ARGS),
         EntryType::Executable => ("EXE", theme::EXECUTABLE),
-        EntryType::ExecutableWithArgs => ("ARGS", theme::EXECUTABLE_ARGS),
         EntryType::Folder => ("DIR", theme::FOLDER),
     }
 }

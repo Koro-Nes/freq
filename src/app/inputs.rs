@@ -5,6 +5,7 @@ pub enum Action {
     Enter,
     BackToList,
     OpenHistory,
+    OpenCreate,
     AddArgument,
     RemoveArgument,
     NextArgument,

@@ -1,14 +1,17 @@
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Position},
+    layout::{Constraint, Direction, Layout, Position, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 
 use crate::{
-    data::data::Entry,
-    ui::{state::State, theme},
+    data::data::{Entry, EntryType},
+    ui::{
+        state::{CreationField, State},
+        theme,
+    },
 };
 
 pub fn render_main_screen(frame: &mut Frame, state: &mut State, selected: usize) {
@@ -21,27 +24,35 @@ pub fn render_main_screen(frame: &mut Frame, state: &mut State, selected: usize)
         .constraints([Constraint::Min(1), Constraint::Length(3)])
         .split(frame.area());
 
-    let list_items: Vec<ListItem> = entries
-        .iter()
-        .map(|e| ListItem::new(e.to_list_line()))
-        .collect();
+    if entries.is_empty() {
+        let empty = Paragraph::new("No entries yet. Press Right to create one.")
+            .style(theme::dim_style())
+            .block(theme::active_panel_block("Programs (0)"));
+        frame.render_widget(empty, chunks[0]);
+    } else {
+        let list_items: Vec<ListItem> = entries
+            .iter()
+            .map(|e| ListItem::new(e.to_list_line()))
+            .collect();
 
-    let list = List::new(list_items)
-        .block(theme::active_panel_block(format!(
-            "Programs ({})",
-            entries.len()
-        )))
-        .highlight_style(theme::selected_style())
-        .highlight_symbol(">> ");
+        let list = List::new(list_items)
+            .block(theme::active_panel_block(format!(
+                "Programs ({})",
+                entries.len()
+            )))
+            .highlight_style(theme::selected_style())
+            .highlight_symbol(">> ");
 
-    let mut list_state = ListState::default();
-    list_state.select(Some(selected % entries.len()));
+        let mut list_state = ListState::default();
+        list_state.select(Some(selected % entries.len()));
 
-    frame.render_stateful_widget(list, chunks[0], &mut list_state);
+        frame.render_stateful_widget(list, chunks[0], &mut list_state);
+    }
 
     let status = Paragraph::new(shortcut_line(&[
         ("Enter", "run"),
         ("Left", "history"),
+        ("Right", "create"),
         ("Up/Down", "select"),
         ("Q", "quit"),
     ]))
@@ -186,6 +197,170 @@ pub fn render_args_screen(frame: &mut Frame, state: &mut State, entry: &Entry) {
     frame.set_cursor_position(Position::new(cursor_x, chunks[0].y + 1));
 }
 
+pub fn render_creation_screen(frame: &mut Frame, state: &mut State) {
+    render_backdrop(frame);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Min(3),
+            Constraint::Length(3),
+        ])
+        .split(frame.area());
+
+    let type_line = Line::from(
+        EntryType::ALL
+            .iter()
+            .enumerate()
+            .flat_map(|(index, entry_type)| {
+                let style = if *entry_type == state.creation_entry_type {
+                    theme::chip_style(theme::ACCENT)
+                } else {
+                    theme::dim_style()
+                };
+                let mut spans = vec![Span::styled(format!(" {} ", entry_type.label()), style)];
+                if index < EntryType::ALL.len() - 1 {
+                    spans.push(Span::raw("  "));
+                }
+                spans
+            })
+            .collect::<Vec<_>>(),
+    );
+    let type_block = if state.selected_creation_field == CreationField::Type {
+        theme::active_panel_block("Type")
+    } else {
+        theme::panel_block("Type")
+    };
+    frame.render_widget(Paragraph::new(type_line).block(type_block), chunks[0]);
+
+    let args_enabled =
+        state.creation_entry_type == EntryType::Executable && state.creation_has_args;
+    let args_style = if args_enabled {
+        theme::chip_style(theme::ACCENT)
+    } else if state.creation_entry_type == EntryType::Folder {
+        theme::subtle_style().add_modifier(Modifier::ITALIC)
+    } else {
+        theme::dim_style()
+    };
+    let args_text = if state.creation_entry_type == EntryType::Folder {
+        " unavailable for folders "
+    } else if args_enabled {
+        " yes "
+    } else {
+        " no "
+    };
+    let args_block = if state.selected_creation_field == CreationField::Args {
+        theme::active_panel_block("Has Args")
+    } else {
+        theme::panel_block("Has Args")
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![Span::styled(args_text, args_style)])).block(args_block),
+        chunks[1],
+    );
+
+    let name_cursor = if state.selected_creation_field == CreationField::Name {
+        state.creation_cursor
+    } else {
+        0
+    };
+    let name_display = creation_text_window(&state.creation_name, name_cursor, chunks[2]);
+    let name_style = if state.creation_name.is_empty() {
+        theme::subtle_style().add_modifier(Modifier::ITALIC)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    let name_block = if state.selected_creation_field == CreationField::Name {
+        theme::active_panel_block("Name")
+    } else {
+        theme::panel_block("Name")
+    };
+    frame.render_widget(
+        Paragraph::new(if state.creation_name.is_empty() {
+            "<entry name>".to_string()
+        } else {
+            name_display.value.clone()
+        })
+        .style(name_style)
+        .block(name_block),
+        chunks[2],
+    );
+
+    let path_cursor = if state.selected_creation_field == CreationField::Path {
+        state.creation_cursor
+    } else {
+        0
+    };
+    let path_display = creation_text_window(&state.creation_path, path_cursor, chunks[3]);
+    let path_style = if state.creation_path.is_empty() {
+        theme::subtle_style().add_modifier(Modifier::ITALIC)
+    } else {
+        Style::default().fg(theme::TEXT)
+    };
+    let path_block = if state.selected_creation_field == CreationField::Path {
+        theme::active_panel_block("Path")
+    } else {
+        theme::panel_block("Path")
+    };
+    frame.render_widget(
+        Paragraph::new(if state.creation_path.is_empty() {
+            "<path to executable, script, or folder>".to_string()
+        } else {
+            path_display.value.clone()
+        })
+        .style(path_style)
+        .block(path_block),
+        chunks[3],
+    );
+
+    let preview_entry = Entry {
+        name: if state.creation_name.trim().is_empty() {
+            String::from("<new entry>")
+        } else {
+            state.creation_name.trim().to_string()
+        },
+        entry_type: state.creation_entry_type,
+        path: if state.creation_path.trim().is_empty() {
+            String::from("<path>")
+        } else {
+            state.creation_path.trim().to_string()
+        },
+        has_args: Some(
+            state.creation_entry_type == EntryType::Executable && state.creation_has_args,
+        ),
+    };
+    let preview = Paragraph::new(preview_entry.to_list_line())
+        .block(theme::panel_block("Preview"))
+        .style(Style::default().fg(theme::TEXT));
+    frame.render_widget(preview, chunks[4]);
+
+    let status = match &state.creation_error {
+        Some(error) => Paragraph::new(error.as_str()).style(
+            Style::default()
+                .fg(theme::DANGER)
+                .add_modifier(Modifier::BOLD),
+        ),
+        None => Paragraph::new(shortcut_line(&[
+            ("Enter", "save"),
+            ("Tab", "next"),
+            ("Left/Right", "edit"),
+            ("Esc", "return"),
+        ])),
+    }
+    .block(theme::panel_block("Controls"));
+    frame.render_widget(status, chunks[5]);
+
+    match state.selected_creation_field {
+        CreationField::Name => set_creation_cursor(frame, chunks[2], &name_display),
+        CreationField::Path => set_creation_cursor(frame, chunks[3], &path_display),
+        CreationField::Type | CreationField::Args => {}
+    }
+}
+
 fn render_backdrop(frame: &mut Frame) {
     frame.render_widget(Block::default().style(theme::screen_style()), frame.area());
 }
@@ -210,4 +385,35 @@ fn shortcut_line(shortcuts: &[(&'static str, &'static str)]) -> Line<'static> {
     }
 
     Line::from(spans)
+}
+
+struct TextWindow {
+    value: String,
+    cursor_offset: usize,
+}
+
+fn creation_text_window(value: &str, cursor: usize, area: Rect) -> TextWindow {
+    let input_width = area.width.saturating_sub(4) as usize;
+    let display_start = cursor.saturating_sub(input_width.saturating_sub(1));
+    let value = value
+        .chars()
+        .skip(display_start)
+        .take(input_width)
+        .collect();
+
+    TextWindow {
+        value,
+        cursor_offset: cursor.saturating_sub(display_start),
+    }
+}
+
+fn set_creation_cursor(frame: &mut Frame, area: Rect, display: &TextWindow) {
+    let cursor_x = area
+        .x
+        .saturating_add(2)
+        .saturating_add(display.cursor_offset as u16);
+    frame.set_cursor_position(Position::new(
+        cursor_x.min(area.x + area.width.saturating_sub(3)),
+        area.y + 1,
+    ));
 }

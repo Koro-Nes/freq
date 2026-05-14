@@ -17,10 +17,7 @@ fn powershell_literal(value: &str) -> String {
 impl CommandHandler {
     pub fn from_entry(entry: &Entry) -> Self {
         let target = entry.path.clone();
-        let requires_args = match entry.has_args {
-            None => false,
-            Some(x) => x,
-        };
+        let requires_args = entry.requires_args();
         let args = Vec::new();
 
         Self {

@@ -58,6 +58,9 @@ impl App {
                     let entry = self.current_argument_entry().clone();
                     terminal.draw(|f| ui::ui::render_args_screen(f, &mut self.state, &entry))?;
                 }
+                Mode::Create => {
+                    terminal.draw(|f| ui::ui::render_creation_screen(f, &mut self.state))?;
+                }
             }
 
             let chosen_action =
@@ -79,6 +82,9 @@ impl App {
                     Mode::Args => {
                         self.run_command_with_args();
                     }
+                    Mode::Create => {
+                        self.save_created_entry();
+                    }
                 }
             }
         }
@@ -97,13 +103,18 @@ impl App {
                 self.pending_entry = None;
             }
             Action::OpenHistory => self.state.current_mode = Mode::History,
+            Action::OpenCreate => self.state.start_creation(),
             Action::Enter => (),
             Action::GoDown => {
                 if self.state.current_mode == Mode::Args {
                     self.state.select_next_argument();
+                } else if self.state.current_mode == Mode::Create {
+                    self.state.select_next_creation_field();
                 } else if self.state.current_mode == Mode::History {
                     self.select_next_history_item();
-                } else if self.selected >= self.state.entries().len() - 1 {
+                } else if self.state.entries().is_empty()
+                    || self.selected >= self.state.entries().len() - 1
+                {
                     self.selected = 0;
                 } else {
                     self.selected += 1;
@@ -112,8 +123,12 @@ impl App {
             Action::GoUp => {
                 if self.state.current_mode == Mode::Args {
                     self.state.select_previous_argument();
+                } else if self.state.current_mode == Mode::Create {
+                    self.state.select_previous_creation_field();
                 } else if self.state.current_mode == Mode::History {
                     self.select_previous_history_item();
+                } else if self.state.entries().is_empty() {
+                    self.selected = 0;
                 } else if self.selected == 0 {
                     self.selected = self.state.entries().len() - 1;
                 } else {
@@ -124,16 +139,56 @@ impl App {
             Action::RemoveArgument => self.state.remove_selected_argument(),
             Action::NextArgument => self.state.select_next_argument(),
             Action::PreviousArgument => self.state.select_previous_argument(),
-            Action::MoveCursorLeft => self.state.move_argument_cursor_left(),
-            Action::MoveCursorRight => self.state.move_argument_cursor_right(),
-            Action::Backspace => self.state.backspace_argument_char(),
-            Action::Delete => self.state.delete_argument_char(),
-            Action::InsertChar(character) => self.state.insert_argument_char(*character),
-            Action::Paste(text) => self.state.paste_argument_text(text),
+            Action::MoveCursorLeft => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.move_creation_cursor_left();
+                } else {
+                    self.state.move_argument_cursor_left();
+                }
+            }
+            Action::MoveCursorRight => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.move_creation_cursor_right();
+                } else {
+                    self.state.move_argument_cursor_right();
+                }
+            }
+            Action::Backspace => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.backspace_creation_char();
+                } else {
+                    self.state.backspace_argument_char();
+                }
+            }
+            Action::Delete => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.delete_creation_char();
+                } else {
+                    self.state.delete_argument_char();
+                }
+            }
+            Action::InsertChar(character) => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.insert_creation_char(*character);
+                } else {
+                    self.state.insert_argument_char(*character);
+                }
+            }
+            Action::Paste(text) => {
+                if self.state.current_mode == Mode::Create {
+                    self.state.paste_creation_text(text);
+                } else {
+                    self.state.paste_argument_text(text);
+                }
+            }
         }
     }
 
     fn run_command(&mut self) {
+        if self.state.entries().is_empty() {
+            return;
+        }
+
         let entry = self.state.entries()[self.selected].clone();
         let command = CommandHandler::from_entry(&entry);
         if command.requires_args() {
@@ -143,6 +198,18 @@ impl App {
         } else if command.execute().is_ok() {
             let _ = self.state.record_command(&entry, Vec::new());
             self.exit = true;
+        }
+    }
+
+    fn save_created_entry(&mut self) {
+        let previous_len = self.state.entries().len();
+        match self.state.save_creation() {
+            Ok(true) => {
+                self.selected = previous_len;
+                self.state.current_mode = Mode::List;
+            }
+            Ok(false) => {}
+            Err(_) => {}
         }
     }
 
@@ -257,12 +324,30 @@ fn get_action(
                     _default => Action::NoAction,
                 })
             } else {
+                if mode == Mode::Create {
+                    return Ok(match key.code {
+                        KeyCode::Char('c') if ctrl => Action::Exit,
+                        KeyCode::Char('v') if ctrl => Action::NoAction,
+                        KeyCode::Char(character) => Action::InsertChar(character),
+                        KeyCode::Backspace => Action::Backspace,
+                        KeyCode::Delete => Action::Delete,
+                        KeyCode::Left => Action::MoveCursorLeft,
+                        KeyCode::Right => Action::MoveCursorRight,
+                        KeyCode::Up | KeyCode::BackTab => Action::GoUp,
+                        KeyCode::Down | KeyCode::Tab => Action::GoDown,
+                        KeyCode::Esc => Action::BackToList,
+                        KeyCode::Enter => Action::Enter,
+                        _default => Action::NoAction,
+                    });
+                }
+
                 Ok(match key.code {
                     KeyCode::Char('q') => Action::Exit,
                     KeyCode::Char('c') if ctrl => Action::Exit,
                     KeyCode::Up => Action::GoUp,
                     KeyCode::Down => Action::GoDown,
                     KeyCode::Left => Action::OpenHistory,
+                    KeyCode::Right => Action::OpenCreate,
                     KeyCode::Enter => Action::Enter,
                     _default => Action::NoAction,
                 })
@@ -272,6 +357,7 @@ fn get_action(
             *last_args_text_input_at = Some(Instant::now());
             Ok(Action::Paste(text))
         }
+        Event::Paste(text) if mode == Mode::Create => Ok(Action::Paste(text)),
         Event::Paste(_) => Ok(Action::NoAction),
         _default => Ok(Action::NoAction),
     }

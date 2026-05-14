@@ -1,6 +1,6 @@
 use std::{
     fs::{File, OpenOptions},
-    io::{BufReader, Read, Write},
+    io::{Read, Write},
 };
 
 use crate::data::data::{CommandHistoryItem, Entry};
@@ -29,11 +29,20 @@ impl ConfigIO {
     }
 
     pub fn read_entries(&self) -> std::io::Result<Vec<Entry>> {
-        let file = self.open_or_create()?;
+        let mut file = match File::open(&self.path_to_config) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
 
-        let data: Vec<Entry> = serde_json::from_reader(BufReader::new(file))?;
+        let mut data = String::new();
+        file.read_to_string(&mut data)?;
+        if data.trim().is_empty() {
+            return Ok(Vec::new());
+        }
 
-        Ok(data)
+        let entries = serde_json::from_str(&data)?;
+        Ok(entries)
     }
 
     pub fn open_or_create(&self) -> std::io::Result<File> {
@@ -95,6 +104,6 @@ fn history_path_for(config_path: &str) -> String {
 fn config_path_from_env() -> String {
     match std::env::var("FREQ_CONFIG_PATH") {
         Ok(p) => p,
-        Err(_) => String::from("./.freq")
+        Err(_) => String::from("./.freq"),
     }
 }
